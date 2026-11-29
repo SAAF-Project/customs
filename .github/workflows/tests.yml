@@ -10,12 +10,22 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    env:
+      TARGET_SHA: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.TARGET_SHA }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       # The tests run Customs; without this their synthetic results land in the job summary.
-      - run: env -u GITHUB_STEP_SUMMARY python -m unittest discover -s tests -v
+      - name: Run tests for the event revision
+        run: |
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse HEAD)" != "$TARGET_SHA" ]]; then
+            echo "Tests checkout does not match the event revision." >&2
+            exit 2
+          fi
+          printf 'Tested Customs revision %s\n' "$TARGET_SHA"
+          env -u GITHUB_STEP_SUMMARY python -m unittest discover -s tests -v
