@@ -44,6 +44,17 @@ def git(cwd, *args):
     )
 
 
+def workflow_script(text, step):
+    lines = text.splitlines()
+    start = lines.index("        run: |", lines.index(f"      - name: {step}")) + 1
+    body = []
+    for line in lines[start:]:
+        if line.strip() and not line.startswith("          "):
+            break
+        body.append(line[10:])
+    return "\n".join(body)
+
+
 class Fixtures(unittest.TestCase):
     def test_clean_skill_is_cleared_with_no_findings(self):
         code, report = run("--root", str(CLEAN))
@@ -405,22 +416,53 @@ class AuditCriteria(unittest.TestCase):
         text = (HERE.parent / ".github" / "workflows" / "customs-reusable.yml").read_text(encoding="utf-8")
         self.assertRegex(text, r"\n      allow-empty:\n(?:        .*\n)*?        type: boolean\n"
                                r"        default: false\n")
-        # Run the step's script with python stubbed out to print the arguments it would get.
-        lines = text.splitlines()
-        start = lines.index("        run: |", lines.index("      - name: Inspect the contribution")) + 1
-        body = []
-        for line in lines[start:]:
-            if line.strip() and not line.startswith("          "):
-                break
-            body.append(line[10:])
-        script = 'python() { printf "%s\\n" "$@"; }\n' + "\n".join(body)
+        # Stub the checkout readbacks and print the arguments sent to the scanner.
+        functions = (
+            'git() { case "$2" in contribution) printf "%s\\n" "$TARGET_SHA";; '
+            '.customs-tool) printf "%s\\n" "$TOOL_SHA";; esac; }\n'
+            'python() { printf "%s\\n" "$@"; }\n'
+        )
+        script = functions + workflow_script(text, "Inspect the contribution")
         base_sha = "3f7a579fd64d805bba66fd75f7f4f523cee94e4a"
         for allow_empty, expected in [("false", []), ("", []), ("true", ["--allow-empty"])]:
             out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, check=True,
-                                 env={"PATH": "/usr/bin:/bin", "BASE_SHA": base_sha, "ALLOW_EMPTY": allow_empty})
+                                 env={"PATH": "/usr/bin:/bin", "BASE_SHA": base_sha, "TARGET_SHA": "a" * 40,
+                                      "TOOL_SHA": "b" * 40, "ALLOW_EMPTY": allow_empty})
             self.assertEqual(out.stdout.splitlines(),
                              ["-I", ".customs-tool/customs/customs.py", "--root", "contribution",
                               "--changed-since", base_sha, *expected])
+
+    def test_reusable_workflow_requires_a_pull_request_merge_revision(self):  # CO-2.3
+        text = (HERE.parent / ".github" / "workflows" / "customs-reusable.yml").read_text(encoding="utf-8")
+        script = workflow_script(text, "Require exact source revisions")
+        env = {"PATH": "/usr/bin:/bin", "EVENT_NAME": "pull_request", "TARGET_REF": "refs/pull/42/merge",
+               "BASE_SHA": "a" * 40, "TARGET_SHA": "b" * 40, "TOOL_SHA": "c" * 40}
+        for changes, expected in (
+            ({}, 0),
+            ({"EVENT_NAME": "pull_request_target"}, 2),
+            ({"EVENT_NAME": "push"}, 2),
+            ({"TARGET_REF": "refs/heads/main"}, 2),
+            ({"TARGET_REF": "refs/pull/42/head"}, 2),
+            ({"TARGET_SHA": "invalid"}, 2),
+            ({"TOOL_SHA": "v1"}, 2),
+        ):
+            with self.subTest(changes=changes):
+                out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True,
+                                     env={**env, **changes}, check=False)
+                self.assertEqual(expected, out.returncode, out.stderr)
+
+    def test_reusable_workflow_does_not_scan_checkout_mismatch(self):  # CO-2.3
+        text = (HERE.parent / ".github" / "workflows" / "customs-reusable.yml").read_text(encoding="utf-8")
+        script = (
+            'git() { printf "%s\\n" "$TOOL_SHA"; }\n'
+            'python() { echo "Unexpected scanner call"; }\n'
+            + workflow_script(text, "Inspect the contribution")
+        )
+        env = {"PATH": "/usr/bin:/bin", "BASE_SHA": "a" * 40, "TARGET_SHA": "b" * 40, "TOOL_SHA": "c" * 40}
+        out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(2, out.returncode)
+        self.assertIn("checkout revisions do not match", out.stderr)
+        self.assertEqual("", out.stdout)
 
     def test_summary_states_files_inspected_and_threshold(self):  # CO-3.4
         out = io.StringIO()

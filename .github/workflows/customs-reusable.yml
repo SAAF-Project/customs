@@ -12,7 +12,7 @@ on:
       customs-ref:
         description: Full commit SHA of the reviewed Customs release
         type: string
-        default: 180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+        default: 5c1dfc04e21d4c5f53bdd9507be3120f342cc9dc
       allow-empty:
         description: >-
           Pass --allow-empty, so a pull request that changes no file Customs
@@ -31,11 +31,18 @@ jobs:
     steps:
       - name: Require exact source revisions
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_REF: ${{ github.ref }}
+          TARGET_SHA: ${{ github.sha }}
           TOOL_SHA: ${{ inputs.customs-ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ ! "$TOOL_SHA" =~ ^[0-9a-fA-F]{40}$ || ! "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "Customs requires a full release SHA and a pull request base SHA." >&2
+          if [[ "$EVENT_NAME" != pull_request || ! "$TARGET_REF" =~ ^refs/pull/[0-9]+/merge$ ]]; then
+            echo "Customs requires a pull_request merge ref." >&2
+            exit 2
+          fi
+          if [[ ! "$TOOL_SHA" =~ ^[0-9a-f]{40}$ || ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Customs requires full scanner, pull request base and merge commit SHAs." >&2
             exit 2
           fi
 
@@ -62,9 +69,16 @@ jobs:
 
       - name: Inspect the contribution
         env:
+          TOOL_SHA: ${{ inputs.customs-ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TARGET_SHA: ${{ github.sha }}
           ALLOW_EMPTY: ${{ inputs.allow-empty }}
         run: |
+          if [[ "$(git -C .customs-tool rev-parse HEAD)" != "$TOOL_SHA" ||
+                "$(git -C contribution rev-parse HEAD)" != "$TARGET_SHA" ]]; then
+            echo "Customs checkout revisions do not match the validated commits." >&2
+            exit 2
+          fi
           args=(--root contribution --changed-since "$BASE_SHA")
           if [ "$ALLOW_EMPTY" = "true" ]; then
             args+=(--allow-empty)
