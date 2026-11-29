@@ -743,7 +743,9 @@ def main(argv: list[str] | None = None) -> int:
                              "(default: report NOT ASSESSED, exit 2)")
     parser.add_argument("--version", action="version", version=f"Customs {VERSION}")
     args = parser.parse_args(argv)
-    if args.changed_since:
+    if args.changed_since is not None:
+        if not args.changed_since.strip():
+            parser.error("--changed-since requires a non-empty Git base reference")
         if args.config is not None or args.fail_on is not None:
             parser.error("--changed-since uses policy from the exact base and cannot be combined with --config or --fail-on")
         if args.targets:
@@ -753,7 +755,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         requested_root = Path(os.path.abspath(args.root))
         root = requested_root.resolve()
-        base_ref = git_commit(root, args.changed_since) if args.changed_since else None
+        base_ref = git_commit(root, args.changed_since) if args.changed_since is not None else None
         head_ref = git_commit(root, "HEAD") if base_ref else None
         config = load_config(root, base_ref, args.config)
         if args.fail_on:

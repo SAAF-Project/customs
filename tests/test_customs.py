@@ -396,6 +396,34 @@ class AuditCriteria(unittest.TestCase):
                     self.assertEqual(2, failure.exception.code)
                     self.assertIn(diagnostic, stderr.getvalue())
 
+    def test_explicit_blank_base_never_selects_working_tree_scan(self):  # CO-2.2
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "documents"
+            root.mkdir()
+            guide = root / "guide.md"
+            guide.write_bytes(b"Record the review date.\n")
+            report = root.parent / "report.json"
+            report.write_bytes(b"previous report\n")
+            markdown = root.parent / "report.md"
+            command = [sys.executable, "-I", str(SCANNER), "--root", str(root)]
+            for selector, flags in (("", []), (" \t ", []), ("", ["--allow-empty", "--config", ""])):
+                with self.subTest(selector=selector, flags=flags):
+                    result = subprocess.run(
+                        [*command, "--changed-since", selector, "--json", str(report),
+                         "--markdown", str(markdown), *flags],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(2, result.returncode, result.stderr)
+                    self.assertIn("--changed-since requires a non-empty Git base reference", result.stderr)
+                    self.assertEqual("", result.stdout)
+                    self.assertEqual(b"previous report\n", report.read_bytes())
+                    self.assertFalse(markdown.exists())
+                    self.assertEqual(b"Record the review date.\n", guide.read_bytes())
+
+            code, data = run("--root", str(root))
+            self.assertEqual((0, "cleared"), (code, data["result"]))
+            self.assertEqual(["guide.md"], data["files_scanned"])
+
     def test_opted_in_pull_request_says_nothing_inspected_and_reports_controls(self):  # CO-3.8, N-1
         with tempfile.TemporaryDirectory() as tmp:
             root = base_repo(tmp)
