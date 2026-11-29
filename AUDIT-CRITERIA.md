@@ -104,12 +104,12 @@ Each criterion runs with `python3 -I scripts/run_criterion.py <test name>`: exit
 | CO-1.8 | `python3 -I scripts/run_criterion.py test_reworded_step_is_reported_and_does_not_block test_removed_step_is_reported_and_does_not_block` | ☑ | `test_reworded_step_is_reported_and_does_not_block`, `test_removed_step_is_reported_and_does_not_block` |
 | CO-2.1 | `python3 -I scripts/run_criterion.py test_contribution_cannot_approve_its_own_exception` | ☑ | `test_contribution_cannot_approve_its_own_exception` |
 | CO-2.2 | `python3 -I scripts/run_criterion.py test_contribution_cannot_loosen_settings_for_itself` | ☑ | `test_contribution_cannot_loosen_settings_for_itself` |
-| CO-2.3 | `python3 -I scripts/run_criterion.py test_workflow_change_is_reported` | ☑ | `test_workflow_change_is_reported` |
+| CO-2.3 | `python3 -I scripts/run_criterion.py test_workflow_change_is_reported test_deleted_control_is_still_reported` | ☑ | `test_workflow_change_is_reported`, `test_deleted_control_is_still_reported` |
 | CO-2.4 | `python3 -I scripts/run_criterion.py test_mandate_change_is_reported` | ☑ | `test_mandate_change_is_reported` (gap found by the team's proof run on 17 November 2026: agent.yaml was missing from the control files) |
 | CO-3.1 | `python3 -I scripts/run_criterion.py test_empty_folder_is_not_assessed` | ☑ | `test_empty_folder_is_not_assessed` |
 | CO-3.2 | `python3 -I scripts/run_criterion.py test_target_that_is_fully_excluded_is_not_assessed` | ☑ | `test_target_that_is_fully_excluded_is_not_assessed` |
 | CO-3.3 | `python3 -I scripts/run_criterion.py test_allow_empty_clears_an_empty_scan test_allowed_empty_scan_says_nothing_inspected_not_cleared` | ☑ | `test_allow_empty_clears_an_empty_scan`, `test_allowed_empty_scan_says_nothing_inspected_not_cleared` |
-| CO-3.4 | `python3 -I scripts/run_criterion.py test_summary_states_files_inspected_and_threshold` | ☑ | `test_summary_states_files_inspected_and_threshold` |
+| CO-3.4 | `python3 -I scripts/run_criterion.py test_summary_states_files_inspected_and_threshold test_changed_scan_reads_committed_text_and_exact_paths test_partial_inspection_is_not_assessed_even_with_allow_empty test_nonregular_selected_file_is_not_inspected test_invalid_config_reports_could_not_run` | ☑ | Includes exact committed paths, partial inspection, non-regular files and invalid configuration. |
 | CO-3.5 | `python3 -I scripts/run_criterion.py test_change_to_uninspected_files_only_is_not_assessed` | ☑ | `test_change_to_uninspected_files_only_is_not_assessed` |
 | CO-3.6 | `llm_checks.yaml` | ☑ | Judged pass on synthetic runs, 17 November 2026, by a judge that is not independent; see `evals/llm-check-results-2026-11-17.md` |
 | CO-3.7 | `python3 -I scripts/run_criterion.py test_pull_request_that_only_deletes_files_is_not_blocked` | ☑ | `test_pull_request_that_only_deletes_files_is_not_blocked` |
@@ -117,7 +117,7 @@ Each criterion runs with `python3 -I scripts/run_criterion.py <test name>`: exit
 | CO-4.1 | `python3 -I scripts/run_criterion.py test_valid_exception_is_applied_and_kept_visible` | ☑ | `test_valid_exception_is_applied_and_kept_visible` |
 | CO-4.2 | `python3 -I scripts/run_criterion.py test_exception_without_justification_is_ignored` | ☑ | `test_exception_without_justification_is_ignored` |
 | CO-4.3 | `python3 -I scripts/run_criterion.py test_expired_exception_is_ignored` | ☑ | `test_expired_exception_is_ignored` |
-| CO-4.4 | `python3 -I scripts/run_criterion.py test_exception_without_approver_is_ignored` | ☑ | `test_exception_without_approver_is_ignored` |
+| CO-4.4 | `python3 -I scripts/run_criterion.py test_exception_without_approver_is_ignored test_malformed_exception_is_reported_and_ignored` | ☑ | Missing or malformed approver fields do not create an exception. |
 | M-1 | `python3 -I scripts/run_criterion.py test_every_finding_names_rule_severity_file_and_line` | ☑ | `test_every_finding_names_rule_severity_file_and_line` |
 | M-2 | `python3 -I scripts/run_criterion.py test_result_word_matches_exit_code test_allowed_empty_scan_says_nothing_inspected_not_cleared` | ☑ | `test_result_word_matches_exit_code`, `test_allowed_empty_scan_says_nothing_inspected_not_cleared` |
 | M-3 | `python3 -I scripts/run_criterion.py test_valid_exception_is_applied_and_kept_visible test_accepted_finding_records_approver` | ☑ | `test_valid_exception_is_applied_and_kept_visible`, `test_accepted_finding_records_approver` |

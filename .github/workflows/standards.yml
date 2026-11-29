@@ -1,0 +1,42 @@
+name: SAAF standards
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  standards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: contribution
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SAAF-Project/agent-template
+          ref: 623d08608a0c05ff01d0a42b745cb3014b4a72f2
+          path: standards-tool
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check SAAF standards on the checked-out revision
+        run: |
+          python -I - <<'PY'
+          import importlib.util
+          from pathlib import Path
+
+          script = Path("standards-tool/scripts/check_standards.py")
+          spec = importlib.util.spec_from_file_location("check_standards", script)
+          checker = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(checker)
+          checker.ROOT = Path("contribution").resolve()
+          raise SystemExit(checker.main())
+          PY

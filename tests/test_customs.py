@@ -295,6 +295,81 @@ class AuditCriteria(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(report["result"], "nothing_inspected")
 
+    def test_deleted_control_is_still_reported(self):  # CO-2.3, CO-3.7
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp)
+            git(root, "rm", "customs.toml")
+            git(root, "commit", "-qm", "remove a control")
+
+            code, report = run("--root", str(root), "--changed-since", "main")
+            self.assertEqual((0, "nothing_inspected"), (code, report["result"]))
+            self.assertEqual(["customs.toml"], [f["file"] for f in report["findings"] if f["rule"] == "CUS-G1"])
+
+    def test_changed_scan_reads_committed_text_and_exact_paths(self):  # CO-3.4
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp)
+            path = root / " audit\t notes.md"
+            path.write_text("Record the review date.\n", encoding="utf-8")
+            git(root, "add", "--", path.name)
+            git(root, "commit", "-qm", "contribution")
+            path.unlink()
+
+            code, report = run("--root", str(root), "--changed-since", "main")
+            self.assertEqual((0, "cleared"), (code, report["result"]))
+            self.assertEqual([path.name], report["files_scanned"])
+
+    def test_partial_inspection_is_not_assessed_even_with_allow_empty(self):  # CO-3.4, N-1
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp)
+            (root / "notes.md").write_text("Record the review date.\n", encoding="utf-8")
+            (root / "legacy.md").write_bytes(b"Legacy text: \xe9\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "add text files")
+
+            code, report = run("--root", str(root), "--changed-since", "main", "--allow-empty")
+            self.assertEqual((2, "not_assessed"), (code, report["result"]))
+            self.assertEqual(["notes.md"], report["files_scanned"])
+            self.assertEqual(["legacy.md"], report["uninspected_files"])
+            self.assertEqual(["CUS-X1"], [f["rule"] for f in report["findings"]])
+
+    def test_nonregular_selected_file_is_not_inspected(self):  # CO-3.4, N-1
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp).resolve()
+            alias = root / "notes.md"
+            alias.symlink_to("README.md")
+            git(root, "add", "--", alias.name)
+            git(root, "commit", "-qm", "add reference")
+
+            for args in [("--changed-since", "main"), (str(alias),)]:
+                code, report = run("--root", str(root), *args)
+                self.assertEqual((2, "not_assessed"), (code, report["result"]))
+                self.assertEqual([], report["files_scanned"])
+                self.assertEqual(["notes.md"], report["uninspected_files"])
+
+    def test_invalid_config_reports_could_not_run(self):  # CO-3.4
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "customs.toml").write_text("include = 3\n", encoding="utf-8")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = customs.main(["--root", str(root), "--allow-empty"])
+            self.assertEqual(2, code)
+            self.assertIn("include must be a list", stderr.getvalue())
+            self.assertNotIn("CLEARED", stdout.getvalue())
+
+    def test_malformed_exception_is_reported_and_ignored(self):  # CO-4.4
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "notes.md").write_text("Record the review date.\n", encoding="utf-8")
+            (root / ".customs-allowlist.toml").write_text(
+                '[[exception]]\nrule = "CUS-O1"\npath = "notes.md"\njustification = "Example"\n'
+                'approved_by = true\nexpires = 2027-06-30\n', encoding="utf-8"
+            )
+            code, report = run("--root", str(root))
+            self.assertEqual((0, "cleared"), (code, report["result"]))
+            self.assertEqual(["notes.md"], report["files_scanned"])
+            self.assertIn("approver", report["warnings"][0])
+
     def test_opted_in_pull_request_says_nothing_inspected_and_reports_controls(self):  # CO-3.8, N-1
         with tempfile.TemporaryDirectory() as tmp:
             root = base_repo(tmp)
@@ -324,11 +399,13 @@ class AuditCriteria(unittest.TestCase):
                 break
             body.append(line[10:])
         script = 'python() { printf "%s\\n" "$@"; }\n' + "\n".join(body)
+        base_sha = "3f7a579fd64d805bba66fd75f7f4f523cee94e4a"
         for allow_empty, expected in [("false", []), ("", []), ("true", ["--allow-empty"])]:
             out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, check=True,
-                                 env={"PATH": "/usr/bin:/bin", "BASE_REF": "main", "ALLOW_EMPTY": allow_empty})
+                                 env={"PATH": "/usr/bin:/bin", "BASE_SHA": base_sha, "ALLOW_EMPTY": allow_empty})
             self.assertEqual(out.stdout.splitlines(),
-                             [".customs-tool/customs/customs.py", "--changed-since", "origin/main", *expected])
+                             ["-I", ".customs-tool/customs/customs.py", "--root", "contribution",
+                              "--changed-since", base_sha, *expected])
 
     def test_summary_states_files_inspected_and_threshold(self):  # CO-3.4
         out = io.StringIO()
