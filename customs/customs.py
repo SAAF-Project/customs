@@ -123,15 +123,43 @@ def rank(severity: str) -> int:
 
 # Git and control files
 
-def git(root: Path, *args: str) -> str | None:
+def git(root: Path, *args: str) -> bytes | None:
     try:
         result = subprocess.run(
             ["git", "-c", "core.quotePath=false", *args],
-            cwd=root, capture_output=True, text=True, check=True,
+            cwd=root, capture_output=True, check=True,
         )
     except (OSError, subprocess.CalledProcessError):
         return None
     return result.stdout
+
+
+def git_commit(root: Path, ref: str) -> str:
+    commit = git(root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+    if commit is None:
+        raise RuntimeError(f"could not resolve '{ref}' to a commit.")
+    return commit.decode("ascii").strip()
+
+
+def read_git_file(root: Path, commit: str, name: str) -> str | None:
+    entry = git(root, "ls-tree", "--full-tree", "-z", commit, "--", f":(literal){name}")
+    if entry is None:
+        raise RuntimeError("could not read Git tree.")
+    if not entry:
+        return None
+    mode, _, oid = entry.split(b"\t", 1)[0].split()
+    if mode not in {b"100644", b"100755"}:
+        raise RuntimeError("not a regular file in the selected Git commit.")
+    content = git(root, "cat-file", "blob", oid.decode("ascii"))
+    if content is None:
+        raise RuntimeError("could not read Git blob.")
+    return content.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_local_file(path: Path) -> str:
+    if path.resolve() != path or not path.is_file():
+        raise RuntimeError("not a regular file without symlink components.")
+    return path.read_text(encoding="utf-8")
 
 
 def read_control_file(root: Path, name: str, base_ref: str | None) -> str | None:
@@ -141,9 +169,9 @@ def read_control_file(root: Path, name: str, base_ref: str | None) -> str | None
     contribution cannot loosen the rules or approve its own exceptions.
     """
     if base_ref:
-        return git(root, "show", f"{base_ref}:{name}")
+        return read_git_file(root, base_ref, name)
     path = root / name
-    return path.read_text(encoding="utf-8") if path.is_file() else None
+    return read_local_file(path) if path.exists() or path.is_symlink() else None
 
 
 def load_config(root: Path, base_ref: str | None, config_path: str | None = None) -> dict:
@@ -158,7 +186,10 @@ def load_config(root: Path, base_ref: str | None, config_path: str | None = None
             if key in data:
                 config[key] = data[key]
         for key in ("include", "exclude", "allowed_domains"):
-            config[key] = list(config[key]) + list(data.get(f"extra_{key}", []))
+            for setting, value in ((key, config[key]), (f"extra_{key}", data.get(f"extra_{key}", []))):
+                if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+                    raise ValueError(f"{setting} must be a list of non-empty strings.")
+            config[key] = config[key] + data.get(f"extra_{key}", [])
     if config["fail_on"] not in R.SEVERITIES:
         raise ValueError(f"fail_on must be one of: {', '.join(R.SEVERITIES)}")
     return config
@@ -168,11 +199,21 @@ def load_exceptions(root: Path, base_ref: str | None, warnings: list[str]) -> li
     text = read_control_file(root, ALLOWLIST_FILE, base_ref)
     if not text:
         return []
+    entries = tomllib.loads(text).get("exception", [])
+    if not isinstance(entries, list):
+        raise ValueError("exception must be an array of tables.")
     valid = []
-    for number, entry in enumerate(tomllib.loads(text).get("exception", []), start=1):
-        missing = [f for f in REQUIRED_EXCEPTION_FIELDS if not str(entry.get(f, "")).strip()]
+    for number, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict):
+            warnings.append(f"Exception {number} ignored: expected a table.")
+            continue
+        missing = [field for field in REQUIRED_EXCEPTION_FIELDS if field not in entry or entry[field] == ""]
         if missing:
             warnings.append(f"Exception {number} ignored: missing {', '.join(missing)}.")
+            continue
+        text_fields = ("rule", "path", "justification", "approved_by", "contains")
+        if any(field in entry and (not isinstance(entry[field], str) or not entry[field].strip()) for field in text_fields):
+            warnings.append(f"Exception {number} ignored: rule, path, justification, approver and optional contains must be non-empty strings.")
             continue
         expires = entry["expires"]
         if isinstance(expires, datetime):
@@ -183,6 +224,9 @@ def load_exceptions(root: Path, base_ref: str | None, warnings: list[str]) -> li
             except ValueError:
                 warnings.append(f"Exception {number} ignored: expires must be a date (YYYY-MM-DD).")
                 continue
+        if not isinstance(expires, date):
+            warnings.append(f"Exception {number} ignored: expires must be a date (YYYY-MM-DD).")
+            continue
         if expires < date.today():
             warnings.append(
                 f"Exception {number} ({entry['rule']} in {entry['path']}) expired on "
@@ -224,41 +268,54 @@ def selected(rel: str, config: dict) -> bool:
 
 
 def walk(base: Path):
-    for dirpath, dirnames, filenames in os.walk(base):
+    def raise_walk_error(error):
+        raise error
+
+    for dirpath, dirnames, filenames in os.walk(base, onerror=raise_walk_error):
         dirnames[:] = [d for d in dirnames if d not in PRUNE_DIRS]
+        for name in dirnames:
+            if (Path(dirpath) / name).is_symlink():
+                yield Path(dirpath) / name
         for name in filenames:
             yield Path(dirpath) / name
 
 
 def relative(path: Path, root: Path) -> str:
     try:
-        return path.resolve().relative_to(root).as_posix()
+        return path.relative_to(root).as_posix()
     except ValueError:
         raise RuntimeError(f"'{path}' is outside the repository root {root}.") from None
 
 
-def collect_files(root: Path, config: dict, targets: list[str], base_ref: str | None):
-    """Return (files to scan, every path the contribution changed)."""
+def collect_files(root: Path, config: dict, targets: list[str], base_ref: str | None,
+                  head_ref: str | None, requested_root: Path):
+    """Return paths selected for inspection, introduced/changed paths and all changed paths."""
     if base_ref:
-        out = git(root, "diff", "--name-only", "--diff-filter=ACMR", f"{base_ref}...HEAD")
+        out = git(root, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
+                  "--no-textconv", f"{base_ref}...{head_ref}", "--")
         if out is None:
             raise RuntimeError(
                 f"could not compare with '{base_ref}'. Check that the branch exists and "
                 "that the checkout includes full history (fetch-depth: 0)."
             )
-        changed = [line.strip() for line in out.splitlines() if line.strip()]
-        return [rel for rel in changed if selected(rel, config)], changed
+        statuses = out.split(b"\x00")[:-1]
+        changed = [os.fsdecode(path) for path in statuses[1::2]]
+        present = [path for status, path in zip(statuses[::2], changed) if status != b"D"]
+        return [rel for rel in present if selected(rel, config)], present, changed
 
     files: set[str] = set()
     for target in targets or [str(root)]:
-        path = Path(target).resolve()
-        if path.is_file():
-            files.add(relative(path, root))  # a file named explicitly is always scanned
-        elif path.is_dir():
+        path = Path(os.path.abspath(target))
+        if path.is_relative_to(requested_root):
+            path = root / path.relative_to(requested_root)
+        rel = relative(path, root)
+        if path.is_symlink() or path.is_file():
+            files.add(rel)  # a file named explicitly is always selected for scanning
+        elif path.is_dir() and path.resolve() == path:
             files.update(r for r in (relative(p, root) for p in walk(path)) if selected(r, config))
         else:
-            raise RuntimeError(f"'{target}' does not exist.")
-    return sorted(files), []
+            raise RuntimeError(f"'{target}' is missing or cannot be inspected in this repository.")
+    return sorted(files), [], []
 
 
 # Checks
@@ -528,7 +585,7 @@ def prompt_sections(text: str) -> list[str]:
     return [" ".join(s.split()) for s in out if s.strip()]
 
 
-def prompt_changes(root: Path, files: list[str], base_ref: str | None) -> list[Finding]:
+def prompt_changes(root: Path, files: dict[str, str], base_ref: str | None) -> tuple[list[Finding], list[str]]:
     """CUS-G2: name the instruction sections a contribution adds, removes or rewords.
 
     Informational, never blocking. A change in wording can remove a soft control (a
@@ -536,15 +593,16 @@ def prompt_changes(root: Path, files: list[str], base_ref: str | None) -> list[F
     prompt attribution, which measures what each section carries.
     """
     if not base_ref:
-        return []
+        return [], []
     findings = []
-    for rel in files:
-        before = git(root, "show", f"{base_ref}:{rel}")
-        if before is None:
-            continue  # a new file: every section is new, the other rules inspect it
+    unavailable = []
+    for rel, after in files.items():
         try:
-            after = (root / rel).read_text(encoding="utf-8")
-        except (FileNotFoundError, UnicodeDecodeError):
+            before = read_git_file(root, base_ref, rel)
+        except (OSError, RuntimeError, UnicodeDecodeError):
+            unavailable.append(rel)
+            continue
+        if before is None:
             continue
         old, new = prompt_sections(before), prompt_sections(after)
         removed = [s for s in old if s not in new]
@@ -560,12 +618,12 @@ def prompt_changes(root: Path, files: list[str], base_ref: str | None) -> list[F
             "(SAAF-Project/SAAF-Project, tools/scripts/prompt_attribution) to see which sections "
             "carry the agent's audit criteria.",
         ))
-    return findings
+    return findings, unavailable
 
 
 # Reporting
 
-def print_report(findings, files, config, warnings, blocking, result) -> None:
+def print_report(findings, files, uninspected, config, warnings, blocking, result) -> None:
     print(f"Customs {VERSION}: inspected {len(files)} file(s), "
           f"blocking at {config['fail_on']} and above.\n")
     wrap = dict(width=92, initial_indent=" " * 11, subsequent_indent=" " * 11)
@@ -573,7 +631,7 @@ def print_report(findings, files, config, warnings, blocking, result) -> None:
     for f in (f for f in findings if not f.accepted):
         if f.file != current:
             current = f.file
-            print(f.file)
+            print(display_path(f.file))
         where = f"line {f.line}" if f.line else "file"
         flag = "BLOCK" if id(f) in blocking else "note "
         print(f"  {flag}  {where:<9} {f.severity:<7} {f.rule}  {f.title}")
@@ -584,7 +642,7 @@ def print_report(findings, files, config, warnings, blocking, result) -> None:
     if accepted:
         print("\nAccepted exceptions")
         for f in accepted:
-            print(f"  {f.rule}  {f.file}:{f.line}  {f.justification}")
+            print(f"  {f.rule}  {display_path(f.file)}:{f.line}  {f.justification}")
     if warnings:
         print("\nWarnings")
         for w in warnings:
@@ -594,8 +652,8 @@ def print_report(findings, files, config, warnings, blocking, result) -> None:
         print(f"\nResult: BLOCKED. {len(blocking)} finding(s) at {config['fail_on']} or above "
               f"must be fixed or approved as an exception. {others} other finding(s) for review.")
     elif result == "not_assessed":
-        print(f"\nResult: NOT ASSESSED. No file was inspected, so the check fails rather than "
-              f"showing green. {others} finding(s) for review.")
+        scope = "No file was inspected" if not files else f"{len(files)} file(s) inspected with incomplete coverage"
+        print(f"\nResult: NOT ASSESSED. {scope}. {others} finding(s) for review.")
     elif result == "nothing_inspected":
         print(f"\nResult: NOTHING INSPECTED. No file was inspected, so this run is not evidence "
               f"that any content is safe. {others} finding(s) for review.")
@@ -603,32 +661,40 @@ def print_report(findings, files, config, warnings, blocking, result) -> None:
         print(f"\nResult: CLEARED. No finding at {config['fail_on']} or above in the {len(files)} "
               f"file(s) inspected. {others} finding(s) below {config['fail_on']} for review, "
               f"{len(accepted)} accepted exception(s). The merge decision stays with the reviewer.")
+    if uninspected:
+        print(f"Selected files not inspected: {len(uninspected)}.")
 
 
 def md_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("<", "&lt;").replace("\n", " ")
 
 
-def markdown_report(findings, files, config, warnings, blocking, result) -> str:
+def display_path(text: str) -> str:
+    return "".join(char if char.isprintable() else f"[U+{ord(char):04X}]" for char in text)
+
+
+def markdown_report(findings, files, uninspected, config, warnings, blocking, result) -> str:
     status = {"blocked": "Blocked", "not_assessed": "Not assessed",
               "nothing_inspected": "Nothing inspected"}.get(result, "Cleared")
     lines = [
         f"## Customs: {status}", "",
         f"Inspected {len(files)} file(s). Findings at **{config['fail_on']}** or above block the merge.", "",
     ]
+    if uninspected:
+        lines += [f"Selected files not inspected: {len(uninspected)}.", ""]
     open_findings = [f for f in findings if not f.accepted]
     if open_findings:
         lines += ["| | Severity | Rule | Location | What Customs found | Why it matters |",
                   "|---|---|---|---|---|---|"]
         for f in open_findings:
             mark = "🛑" if id(f) in blocking else "⚠️"
-            where = f"`{f.file}`" + (f" line {f.line}" if f.line else "")
+            where = md_cell(display_path(f.file)).replace("`", "&#96;") + (f" line {f.line}" if f.line else "")
             lines.append(f"| {mark} | {f.severity} | {f.rule} | {where} | "
                          f"{md_cell(f.excerpt or f.title)} | {md_cell(f.reason)} |")
     accepted = [f for f in findings if f.accepted]
     if accepted:
         lines += ["", "### Accepted exceptions", ""]
-        lines += [f"- {f.rule} in `{f.file}` line {f.line}: {md_cell(f.justification)}" for f in accepted]
+        lines += [f"- {f.rule} in {md_cell(display_path(f.file))} line {f.line}: {md_cell(f.justification)}" for f in accepted]
     if warnings:
         lines += ["", "### Warnings", ""] + [f"- {md_cell(w)}" for w in warnings]
     return "\n".join(lines) + "\n"
@@ -654,7 +720,7 @@ def annotate(findings, blocking) -> None:
         else:
             level = "notice"
         message = f"{f.reason} Found: {f.excerpt}" if f.excerpt else f.reason
-        print(f"::{level} file={_escape_property(f.file)},line={max(f.line, 1)},"
+        print(f"::{level} file={_escape_property(display_path(f.file))},line={max(f.line, 1)},"
               f"title={_escape_property(f.rule + ' ' + f.title)}::{_escape_data(message)}")
 
 
@@ -667,8 +733,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=".", help="repository root (default: current folder)")
     parser.add_argument("--changed-since", metavar="REF",
                         help="only scan files changed since this branch or commit, for example origin/main")
-    parser.add_argument("--config", help="use this settings file instead of customs.toml")
-    parser.add_argument("--fail-on", choices=R.SEVERITIES, help="lowest severity that blocks (default: High)")
+    parser.add_argument("--config", help="use this settings file for a working-tree scan")
+    parser.add_argument("--fail-on", choices=R.SEVERITIES,
+                        help="override the blocking threshold for a working-tree scan (default: High)")
     parser.add_argument("--json", metavar="FILE", help="also write results as JSON")
     parser.add_argument("--markdown", metavar="FILE", help="also write a Markdown summary")
     parser.add_argument("--allow-empty", action="store_true",
@@ -676,15 +743,25 @@ def main(argv: list[str] | None = None) -> int:
                              "(default: report NOT ASSESSED, exit 2)")
     parser.add_argument("--version", action="version", version=f"Customs {VERSION}")
     args = parser.parse_args(argv)
+    if args.changed_since is not None:
+        if not args.changed_since.strip():
+            parser.error("--changed-since requires a non-empty Git base reference")
+        if args.config is not None or args.fail_on is not None:
+            parser.error("--changed-since uses policy from the exact base and cannot be combined with --config or --fail-on")
+        if args.targets:
+            parser.error("--changed-since inspects the committed changes and cannot be combined with positional paths")
 
-    root = Path(args.root).resolve()
     warnings: list[str] = []
     try:
-        config = load_config(root, args.changed_since, args.config)
+        requested_root = Path(os.path.abspath(args.root))
+        root = requested_root.resolve()
+        base_ref = git_commit(root, args.changed_since) if args.changed_since is not None else None
+        head_ref = git_commit(root, "HEAD") if base_ref else None
+        config = load_config(root, base_ref, args.config)
         if args.fail_on:
             config["fail_on"] = args.fail_on
-        files, changed = collect_files(root, config, args.targets, args.changed_since)
-        exceptions = load_exceptions(root, args.changed_since, warnings)
+        files, present, changed = collect_files(root, config, args.targets, base_ref, head_ref, requested_root)
+        exceptions = load_exceptions(root, base_ref, warnings)
     except (RuntimeError, ValueError, OSError, tomllib.TOMLDecodeError) as error:
         print(f"Customs could not run: {error}", file=sys.stderr)
         return 2
@@ -694,11 +771,13 @@ def main(argv: list[str] | None = None) -> int:
     # inspected file types. Only a pull request that adds or changes no files
     # at all (for example one that only deletes) has nothing to inspect.
     # The run still reports any change to Customs controls (CUS-G1), then exits with 2.
-    not_assessed = not files and not args.allow_empty and not (args.changed_since and not changed)
+    not_assessed = not files and not args.allow_empty and not (base_ref and not present)
     if not_assessed:
         if args.changed_since:
-            listed = ", ".join(changed[:10]) + (f" and {len(changed) - 10} more" if len(changed) > 10 else "")
-            what = f"None of the {len(changed)} file(s) changed since {args.changed_since} ({listed})"
+            listed = ", ".join(display_path(path) for path in present[:10])
+            if len(present) > 10:
+                listed += f" and {len(present) - 10} more"
+            what = f"None of the {len(present)} file(s) added or changed since {args.changed_since} ({listed})"
         else:
             what = "No files in " + (", ".join(args.targets) if args.targets else "the repository")
         print(f"Customs {VERSION}: NOT ASSESSED. {what} matched the include "
@@ -706,21 +785,30 @@ def main(argv: list[str] | None = None) -> int:
               "exclude in customs.toml, or pass --allow-empty if this is expected.", file=sys.stderr)
 
     findings: list[Finding] = []
+    scanned: dict[str, str] = {}
+    uninspected: list[str] = []
     for rel in files:
         try:
-            text = (root / rel).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            continue
+            text = read_git_file(root, head_ref, rel) if head_ref else read_local_file(root / rel)
+            if text is None:
+                raise RuntimeError("missing from the selected Git commit.")
         except UnicodeDecodeError:
-            findings.append(Finding(
-                "CUS-X1", "Low", "Unreadable file", rel, 0, "",
-                "The file is not valid UTF-8 text, so Customs could not inspect it. "
-                "Confirm that no agent reads it, or convert it.",
-            ))
+            reason = "not valid UTF-8 text."
+        except (OSError, RuntimeError) as error:
+            reason = str(error)
+        else:
+            scanned[rel] = text
+            findings += scan_text(rel, text, config)
             continue
-        findings += scan_text(rel, text, config)
+        uninspected.append(rel)
+        findings.append(Finding(
+            "CUS-X1", "Low", "Unreadable file", rel, 0, "",
+            f"The file could not be inspected: {reason}",
+        ))
     findings += control_changes(changed)
-    findings += prompt_changes(root, files, args.changed_since)
+    comparison_findings, unavailable_comparisons = prompt_changes(root, scanned, base_ref)
+    findings += comparison_findings
+    warnings.extend(f"Base comparison unavailable for {display_path(rel)}." for rel in unavailable_comparisons)
     apply_exceptions(findings, exceptions)
     findings.sort(key=lambda f: (f.file, f.line, -rank(f.severity), f.rule))
 
@@ -729,15 +817,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if blocking:
         result = "blocked"
-    elif not_assessed:
+    elif not_assessed or uninspected or unavailable_comparisons:
         result = "not_assessed"
-    elif not files:
+    elif not scanned:
         result = "nothing_inspected"
     else:
         result = "cleared"
 
-    print_report(findings, files, config, warnings, blocking, result)
-    summary = markdown_report(findings, files, config, warnings, blocking, result)
+    print_report(findings, scanned, uninspected, config, warnings, blocking, result)
+    summary = markdown_report(findings, scanned, uninspected, config, warnings, blocking, result)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         annotate(findings, blocking)
         step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -752,10 +840,12 @@ def main(argv: list[str] | None = None) -> int:
             "version": VERSION,
             "result": result,
             "fail_on": config["fail_on"],
-            "files_scanned": files,
+            "files_scanned": list(scanned),
+            "uninspected_files": uninspected,
+            "base_comparisons_unavailable": unavailable_comparisons,
             "findings": [{k: v for k, v in asdict(f).items() if k != "raw"} for f in findings],
             "warnings": warnings,
-        }, indent=2, ensure_ascii=False), encoding="utf-8")
+        }, indent=2, ensure_ascii=False), encoding="utf-8", errors="backslashreplace")
     return {"blocked": 1, "not_assessed": 2}.get(result, 0)
 
 

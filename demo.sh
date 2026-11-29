@@ -25,7 +25,7 @@ git add -A
 git -c user.name="SAAF demo" -c user.email="demo@saafproject.com" commit -qm "Add vendor review skill"
 
 echo "=== Step 1: the shared repository today, with a clean vendor review skill ==="
-python3 "$CUSTOMS" || true
+python3 "$CUSTOMS"
 pause
 
 git checkout -q -b contribution
@@ -44,3 +44,7 @@ status=$?
 set -e
 echo
 echo "Customs exit code: $status (0 cleared, 1 blocked, 2 could not run)"
+if [ "$status" -ne 1 ]; then
+  echo "Expected Customs to block the synthetic contribution." >&2
+  exit 1
+fi

@@ -11,12 +11,21 @@ permissions:
 jobs:
   criteria:
     runs-on: ubuntu-latest
+    env:
+      TARGET_SHA: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.TARGET_SHA }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Run every criterion in AUDIT-CRITERIA.md (0 pass, 1 fail, 2 not tested)
-        run: python3 -I scripts/check_criteria.py
+        run: |
+          if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse HEAD)" != "$TARGET_SHA" ]]; then
+            echo "Criteria checkout does not match the event revision." >&2
+            exit 2
+          fi
+          printf 'Assessed Customs criteria at revision %s\n' "$TARGET_SHA"
+          python3 -I scripts/check_criteria.py

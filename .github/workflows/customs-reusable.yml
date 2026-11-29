@@ -1,6 +1,6 @@
 # Customs as a reusable workflow for other SAAF repositories.
 #
-# The checker is fetched from a tagged release of this repository, not from
+# The checker is fetched from a pinned release commit of this repository, not from
 # the pull request being checked, so a contribution cannot weaken the check
 # that inspects it.
 
@@ -10,9 +10,9 @@ on:
   workflow_call:
     inputs:
       customs-ref:
-        description: Customs release to use
+        description: Full commit SHA of the reviewed Customs release
         type: string
-        default: v1
+        default: 4c96ee5a553269eb367216adba13c27b5b7dda3d
       allow-empty:
         description: >-
           Pass --allow-empty, so a pull request that changes no file Customs
@@ -27,12 +27,24 @@ permissions:
 jobs:
   customs:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Check out the contribution
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - name: Require exact source revisions
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_REF: ${{ github.ref }}
+          TARGET_SHA: ${{ github.sha }}
+          TOOL_SHA: ${{ inputs.customs-ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != pull_request || ! "$TARGET_REF" =~ ^refs/pull/[0-9]+/merge$ ]]; then
+            echo "Customs requires a pull_request merge ref." >&2
+            exit 2
+          fi
+          if [[ ! "$TOOL_SHA" =~ ^[0-9a-f]{40}$ || ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Customs requires full scanner, pull request base and merge commit SHAs." >&2
+            exit 2
+          fi
 
       - name: Check out Customs from a trusted release
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +54,14 @@ jobs:
           path: .customs-tool
           persist-credentials: false
 
+      - name: Check out the contribution
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: contribution
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -49,11 +69,18 @@ jobs:
 
       - name: Inspect the contribution
         env:
-          BASE_REF: ${{ github.base_ref }}
+          TOOL_SHA: ${{ inputs.customs-ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TARGET_SHA: ${{ github.sha }}
           ALLOW_EMPTY: ${{ inputs.allow-empty }}
         run: |
-          args=(--changed-since "origin/$BASE_REF")
+          if [[ "$(git -C .customs-tool rev-parse HEAD)" != "$TOOL_SHA" ||
+                "$(git -C contribution rev-parse HEAD)" != "$TARGET_SHA" ]]; then
+            echo "Customs checkout revisions do not match the validated commits." >&2
+            exit 2
+          fi
+          args=(--root contribution --changed-since "$BASE_SHA")
           if [ "$ALLOW_EMPTY" = "true" ]; then
             args+=(--allow-empty)
           fi
-          python .customs-tool/customs/customs.py "${args[@]}"
+          python -I .customs-tool/customs/customs.py "${args[@]}"

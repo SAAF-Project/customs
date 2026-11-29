@@ -8,7 +8,7 @@ Customs treats shared content as untrusted until it has been inspected, in the s
 
 Customs uses no AI model and makes no network calls. It gives the same answer whichever AI tool an organisation uses (Copilot, Gemini, Claude or a local model), and it runs offline.
 
-## What it checks
+## Purpose and rules
 
 | Rule | Severity | What it catches |
 |---|---|---|
@@ -47,10 +47,10 @@ python3 customs/customs.py skills/my-skill         # one file or folder
 
 | Option | Purpose |
 |---|---|
-| `--fail-on Medium` | Change the lowest severity that blocks. |
+| `--fail-on Medium` | Change the lowest severity that blocks during a working-tree scan. |
 | `--json report.json` | Also write the results as JSON. |
 | `--markdown report.md` | Also write a Markdown summary. |
-| `--config other.toml` | Use a different settings file. |
+| `--config other.toml` | Use a different settings file for a working-tree scan. |
 | `--allow-empty` | Accept a scan that inspects no files. The result is NOTHING INSPECTED with exit code `0`, never CLEARED. Without it, such a scan is NOT ASSESSED. |
 
 Exit codes: `0` cleared (or nothing inspected, when allowed), `1` blocked, `2` could not run or not assessed.
@@ -59,7 +59,11 @@ Exit codes: `0` cleared (or nothing inspected, when allowed), `1` blocked, `2` c
 
 `--allow-empty` is off by default. In a repository whose code holds no prompts, it can be turned on in the workflow; see [Repositories whose code holds no prompts](#repositories-whose-code-holds-no-prompts).
 
-In GitHub Actions, Customs also writes a summary table to the run page and marks each finding on the changed line of the pull request.
+## Input and output
+
+With `--changed-since`, Customs inspects committed files in the current HEAD and takes policy from the exact base commit. An empty base argument is an error. Positional paths, `--config` and `--fail-on` apply to working-tree scans. Use a working-tree scan for uncommitted edits or a local policy override. Deleting or renaming a control file still produces a CUS-G1 review note. A deletion-only change retains the NOTHING INSPECTED result.
+
+Reports count only files that were successfully scanned. A selected file that cannot be read as regular UTF-8 text appears in `uninspected_files` in JSON and as CUS-X1 in all reports. When a current file is readable but its existing base text is unavailable, Customs records the affected path in `base_comparisons_unavailable` and adds a warning. Incomplete inspection exits with NOT ASSESSED unless a finding already blocks it. The empty-scan option applies only when nothing was selected. The scanner reads files and Git objects locally, without model calls. GitHub Actions also publishes the summary and annotates findings on the changed lines.
 
 ## Try the demo
 
@@ -82,16 +86,16 @@ permissions:
   contents: read
 jobs:
   customs:
-    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@46b574086be50e24f84baeaf945a5f4ffeca6531
     with:
-      customs-ref: 180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+      customs-ref: 4c96ee5a553269eb367216adba13c27b5b7dda3d
       # allow-empty: true   # off by default; from v1.2.0, see "Repositories whose code holds no prompts"
 ```
 
 The checker is fetched from a Customs release, not from the pull request, so a contribution cannot weaken the check that inspects it.
 
-- **Both lines are pinned to the same commit.** The reusable workflow's `customs-ref` defaults to `v1`, which still points to v1.0.1, and pinning both to a full commit SHA means nothing changes underneath you without a reviewed change to this file.
-- **The workflow runs on `pull_request` only.** Customs compares the contribution with the pull request's base branch, and other events have no base branch.
+- **Pin the workflow and scanner by commit.** The `uses` pin selects the reusable workflow. Its default scanner is the commit shown in `customs-ref`. An explicit scanner override must be a reviewed full commit SHA.
+- **Run on `pull_request`.** The reusable workflow checks the GitHub pull-request merge ref and the exact revisions of the merge commit, base and scanner.
 - **Check what Customs inspects.** By default it inspects files that agents read as instructions: Markdown, `.prompt` files, `.cursorrules`, MCP settings, `*agent*.yaml` and similar. If your repository keeps its instructions elsewhere, add a `customs.toml` with your own patterns in `extra_include` (or `include` to replace the defaults).
 - **Start with Customs reporting only, not as a required check.** A pull request that changes only files Customs does not inspect is reported as NOT ASSESSED, and the check fails. Make it required (see [Protecting the guard](#protecting-the-guard)) once your include patterns cover your repository.
 
@@ -103,9 +107,9 @@ Some repositories keep their prompts, skills and agent settings in files Customs
 jobs:
   customs:
     name: Customs (manifests and docs)
-    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@46b574086be50e24f84baeaf945a5f4ffeca6531
     with:
-      customs-ref: 180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+      customs-ref: 4c96ee5a553269eb367216adba13c27b5b7dda3d
       allow-empty: true
 ```
 
@@ -125,7 +129,7 @@ A control is only as strong as the controls around it. Customs has two protectio
 Built in:
 
 - When Customs checks a pull request, it reads its settings (`customs.toml`) and its exception list (`.customs-allowlist.toml`) from the base branch, not from the contribution. A pull request cannot loosen the rules for itself or approve its own exception.
-- Any change to Customs, its settings, its exception list, its mandate (`agent.yaml`), its code owners or the CI workflows is reported as CUS-G1, so the reviewer sees it.
+- Customs reports additions, edits and removals of its controls as CUS-G1. In this repository the workflow runs the scanner from the exact PR base checkout in a separate directory.
 
 In GitHub:
 

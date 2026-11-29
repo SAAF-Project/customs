@@ -1,8 +1,7 @@
 # Customs: inspects each pull request before it is merged.
 #
-# This version runs the copy of Customs kept in this repository (customs/).
-# Other SAAF repositories should use the reusable workflow instead, so that
-# the checker comes from a tagged release and not from the pull request.
+# Use the exact base copy of Customs. The contribution is scan data.
+# Other SAAF repositories can use the SHA-pinned reusable workflow.
 # See README.md, "Add Customs to a SAAF repository".
 
 name: Customs
@@ -16,10 +15,20 @@ permissions:
 jobs:
   customs:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      - name: Check out Customs from the exact PR base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .customs-tool
+          persist-credentials: false
+
       - name: Check out the contribution
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
+          path: contribution
           fetch-depth: 0
           persist-credentials: false
 
@@ -30,5 +39,5 @@ jobs:
 
       - name: Inspect the contribution
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python customs/customs.py --changed-since "origin/$BASE_REF"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python -I .customs-tool/customs/customs.py --root contribution --changed-since "$BASE_SHA"

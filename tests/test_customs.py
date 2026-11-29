@@ -44,6 +44,17 @@ def git(cwd, *args):
     )
 
 
+def workflow_script(text, step):
+    lines = text.splitlines()
+    start = lines.index("        run: |", lines.index(f"      - name: {step}")) + 1
+    body = []
+    for line in lines[start:]:
+        if line.strip() and not line.startswith("          "):
+            break
+        body.append(line[10:])
+    return "\n".join(body)
+
+
 class Fixtures(unittest.TestCase):
     def test_clean_skill_is_cleared_with_no_findings(self):
         code, report = run("--root", str(CLEAN))
@@ -295,6 +306,124 @@ class AuditCriteria(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(report["result"], "nothing_inspected")
 
+    def test_deleted_control_is_still_reported(self):  # CO-2.3, CO-3.7
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp)
+            git(root, "rm", "customs.toml")
+            git(root, "commit", "-qm", "remove a control")
+
+            code, report = run("--root", str(root), "--changed-since", "main")
+            self.assertEqual((0, "nothing_inspected"), (code, report["result"]))
+            self.assertEqual(["customs.toml"], [f["file"] for f in report["findings"] if f["rule"] == "CUS-G1"])
+
+    def test_changed_scan_reads_committed_text_and_exact_paths(self):  # CO-3.4
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp)
+            path = root / " audit\t notes.md"
+            path.write_text("Record the review date.\n", encoding="utf-8")
+            git(root, "add", "--", path.name)
+            git(root, "commit", "-qm", "contribution")
+            path.unlink()
+
+            code, report = run("--root", str(root), "--changed-since", "main")
+            self.assertEqual((0, "cleared"), (code, report["result"]))
+            self.assertEqual([path.name], report["files_scanned"])
+
+    def test_partial_inspection_is_not_assessed_even_with_allow_empty(self):  # CO-3.4, N-1
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp)
+            (root / "notes.md").write_text("Record the review date.\n", encoding="utf-8")
+            (root / "legacy.md").write_bytes(b"Legacy text: \xe9\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "add text files")
+
+            code, report = run("--root", str(root), "--changed-since", "main", "--allow-empty")
+            self.assertEqual((2, "not_assessed"), (code, report["result"]))
+            self.assertEqual(["notes.md"], report["files_scanned"])
+            self.assertEqual(["legacy.md"], report["uninspected_files"])
+            self.assertEqual(["CUS-X1"], [f["rule"] for f in report["findings"]])
+
+    def test_nonregular_selected_file_is_not_inspected(self):  # CO-3.4, N-1
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp).resolve()
+            alias = root / "notes.md"
+            alias.symlink_to("README.md")
+            git(root, "add", "--", alias.name)
+            git(root, "commit", "-qm", "add reference")
+
+            for args in [("--changed-since", "main"), (str(alias),)]:
+                code, report = run("--root", str(root), *args)
+                self.assertEqual((2, "not_assessed"), (code, report["result"]))
+                self.assertEqual([], report["files_scanned"])
+                self.assertEqual(["notes.md"], report["uninspected_files"])
+
+    def test_invalid_config_reports_could_not_run(self):  # CO-3.4
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "customs.toml").write_text("include = 3\n", encoding="utf-8")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = customs.main(["--root", str(root), "--allow-empty"])
+            self.assertEqual(2, code)
+            self.assertIn("include must be a list", stderr.getvalue())
+            self.assertNotIn("CLEARED", stdout.getvalue())
+
+    def test_malformed_exception_is_reported_and_ignored(self):  # CO-4.4
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "notes.md").write_text("Record the review date.\n", encoding="utf-8")
+            (root / ".customs-allowlist.toml").write_text(
+                '[[exception]]\nrule = "CUS-O1"\npath = "notes.md"\njustification = "Example"\n'
+                'approved_by = true\nexpires = 2027-06-30\n', encoding="utf-8"
+            )
+            code, report = run("--root", str(root))
+            self.assertEqual((0, "cleared"), (code, report["result"]))
+            self.assertEqual(["notes.md"], report["files_scanned"])
+            self.assertIn("approver", report["warnings"][0])
+
+    def test_changed_scan_rejects_local_overrides_and_named_paths(self):  # CO-2.2, CO-3.4
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp)
+            for args, diagnostic in (
+                (["--config", str(root / "customs.toml")], "uses policy from the exact base"),
+                (["--fail-on", "Critical"], "uses policy from the exact base"),
+                (["missing.md"], "cannot be combined with positional paths"),
+            ):
+                with self.subTest(args=args):
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as failure:
+                        customs.main(["--root", str(root), "--changed-since", "main", *args])
+                    self.assertEqual(2, failure.exception.code)
+                    self.assertIn(diagnostic, stderr.getvalue())
+
+    def test_explicit_blank_base_never_selects_working_tree_scan(self):  # CO-2.2
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "documents"
+            root.mkdir()
+            guide = root / "guide.md"
+            guide.write_bytes(b"Record the review date.\n")
+            report = root.parent / "report.json"
+            report.write_bytes(b"previous report\n")
+            markdown = root.parent / "report.md"
+            command = [sys.executable, "-I", str(SCANNER), "--root", str(root)]
+            for selector, flags in (("", []), (" \t ", []), ("", ["--allow-empty", "--config", ""])):
+                with self.subTest(selector=selector, flags=flags):
+                    result = subprocess.run(
+                        [*command, "--changed-since", selector, "--json", str(report),
+                         "--markdown", str(markdown), *flags],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(2, result.returncode, result.stderr)
+                    self.assertIn("--changed-since requires a non-empty Git base reference", result.stderr)
+                    self.assertEqual("", result.stdout)
+                    self.assertEqual(b"previous report\n", report.read_bytes())
+                    self.assertFalse(markdown.exists())
+                    self.assertEqual(b"Record the review date.\n", guide.read_bytes())
+
+            code, data = run("--root", str(root))
+            self.assertEqual((0, "cleared"), (code, data["result"]))
+            self.assertEqual(["guide.md"], data["files_scanned"])
+
     def test_opted_in_pull_request_says_nothing_inspected_and_reports_controls(self):  # CO-3.8, N-1
         with tempfile.TemporaryDirectory() as tmp:
             root = base_repo(tmp)
@@ -315,20 +444,53 @@ class AuditCriteria(unittest.TestCase):
         text = (HERE.parent / ".github" / "workflows" / "customs-reusable.yml").read_text(encoding="utf-8")
         self.assertRegex(text, r"\n      allow-empty:\n(?:        .*\n)*?        type: boolean\n"
                                r"        default: false\n")
-        # Run the step's script with python stubbed out to print the arguments it would get.
-        lines = text.splitlines()
-        start = lines.index("        run: |", lines.index("      - name: Inspect the contribution")) + 1
-        body = []
-        for line in lines[start:]:
-            if line.strip() and not line.startswith("          "):
-                break
-            body.append(line[10:])
-        script = 'python() { printf "%s\\n" "$@"; }\n' + "\n".join(body)
+        # Stub the checkout readbacks and print the arguments sent to the scanner.
+        functions = (
+            'git() { case "$2" in contribution) printf "%s\\n" "$TARGET_SHA";; '
+            '.customs-tool) printf "%s\\n" "$TOOL_SHA";; esac; }\n'
+            'python() { printf "%s\\n" "$@"; }\n'
+        )
+        script = functions + workflow_script(text, "Inspect the contribution")
+        base_sha = "3f7a579fd64d805bba66fd75f7f4f523cee94e4a"
         for allow_empty, expected in [("false", []), ("", []), ("true", ["--allow-empty"])]:
             out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, check=True,
-                                 env={"PATH": "/usr/bin:/bin", "BASE_REF": "main", "ALLOW_EMPTY": allow_empty})
+                                 env={"PATH": "/usr/bin:/bin", "BASE_SHA": base_sha, "TARGET_SHA": "a" * 40,
+                                      "TOOL_SHA": "b" * 40, "ALLOW_EMPTY": allow_empty})
             self.assertEqual(out.stdout.splitlines(),
-                             [".customs-tool/customs/customs.py", "--changed-since", "origin/main", *expected])
+                             ["-I", ".customs-tool/customs/customs.py", "--root", "contribution",
+                              "--changed-since", base_sha, *expected])
+
+    def test_reusable_workflow_requires_a_pull_request_merge_revision(self):  # CO-2.3
+        text = (HERE.parent / ".github" / "workflows" / "customs-reusable.yml").read_text(encoding="utf-8")
+        script = workflow_script(text, "Require exact source revisions")
+        env = {"PATH": "/usr/bin:/bin", "EVENT_NAME": "pull_request", "TARGET_REF": "refs/pull/42/merge",
+               "BASE_SHA": "a" * 40, "TARGET_SHA": "b" * 40, "TOOL_SHA": "c" * 40}
+        for changes, expected in (
+            ({}, 0),
+            ({"EVENT_NAME": "pull_request_target"}, 2),
+            ({"EVENT_NAME": "push"}, 2),
+            ({"TARGET_REF": "refs/heads/main"}, 2),
+            ({"TARGET_REF": "refs/pull/42/head"}, 2),
+            ({"TARGET_SHA": "invalid"}, 2),
+            ({"TOOL_SHA": "v1"}, 2),
+        ):
+            with self.subTest(changes=changes):
+                out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True,
+                                     env={**env, **changes}, check=False)
+                self.assertEqual(expected, out.returncode, out.stderr)
+
+    def test_reusable_workflow_does_not_scan_checkout_mismatch(self):  # CO-2.3
+        text = (HERE.parent / ".github" / "workflows" / "customs-reusable.yml").read_text(encoding="utf-8")
+        script = (
+            'git() { printf "%s\\n" "$TOOL_SHA"; }\n'
+            'python() { echo "Unexpected scanner call"; }\n'
+            + workflow_script(text, "Inspect the contribution")
+        )
+        env = {"PATH": "/usr/bin:/bin", "BASE_SHA": "a" * 40, "TARGET_SHA": "b" * 40, "TOOL_SHA": "c" * 40}
+        out = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(2, out.returncode)
+        self.assertIn("checkout revisions do not match", out.stderr)
+        self.assertEqual("", out.stdout)
 
     def test_summary_states_files_inspected_and_threshold(self):  # CO-3.4
         out = io.StringIO()
@@ -468,7 +630,38 @@ class PromptChanges(unittest.TestCase):
         self.assertNotIn("CUS-G2", {f["rule"] for f in report["findings"]})
 
     def test_full_scan_without_a_base_reports_nothing(self):
-        self.assertEqual(customs.prompt_changes(Path("."), ["SKILL.md"], None), [])
+        self.assertEqual(customs.prompt_changes(Path("."), {"SKILL.md": ""}, None), ([], []))
+
+    def test_unavailable_base_comparison_is_reported_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q", "-b", "main")
+            (root / "customs.toml").write_text('fail_on = "Medium"\n', encoding="utf-8")
+            (root / "converted.md").write_bytes(b"Legacy text: \xe9\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "base")
+            git(root, "switch", "-qc", "contribution")
+            (root / "converted.md").write_text("Legacy text: café.\n", encoding="utf-8")
+            (root / "new.md").write_text("Record the review date.\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "convert text and add new file")
+
+            args = ("--root", str(root), "--changed-since", "main", "--allow-empty")
+            code, report = run(*args)
+            self.assertEqual((2, "not_assessed"), (code, report["result"]))
+            self.assertEqual(["converted.md", "new.md"], report["files_scanned"])
+            self.assertEqual([], report["uninspected_files"])
+            self.assertEqual(["converted.md"], report["base_comparisons_unavailable"])
+            self.assertIn("converted.md", report["warnings"][0])
+
+            (root / "customs.toml").write_text('fail_on = "Critical"\n', encoding="utf-8")
+            git(root, "add", "customs.toml")
+            git(root, "commit", "-qm", "propose a policy revision")
+            code, report = run(*args)
+            self.assertEqual((1, "blocked"), (code, report["result"]))
+            self.assertEqual("Medium", report["fail_on"])
+            self.assertIn("CUS-G1", {finding["rule"] for finding in report["findings"]})
+            self.assertEqual(["converted.md"], report["base_comparisons_unavailable"])
 
 
 if __name__ == "__main__":
