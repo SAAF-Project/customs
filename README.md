@@ -47,10 +47,10 @@ python3 customs/customs.py skills/my-skill         # one file or folder
 
 | Option | Purpose |
 |---|---|
-| `--fail-on Medium` | Change the lowest severity that blocks. |
+| `--fail-on Medium` | Change the lowest severity that blocks during a working-tree scan. |
 | `--json report.json` | Also write the results as JSON. |
 | `--markdown report.md` | Also write a Markdown summary. |
-| `--config other.toml` | Use a different settings file for a local check. The supplied CI workflows use settings from the exact PR base. |
+| `--config other.toml` | Use a different settings file for a working-tree scan. |
 | `--allow-empty` | Accept a scan that inspects no files. The result is NOTHING INSPECTED with exit code `0`, never CLEARED. Without it, such a scan is NOT ASSESSED. |
 
 Exit codes: `0` cleared (or nothing inspected, when allowed), `1` blocked, `2` could not run or not assessed.
@@ -61,9 +61,9 @@ Exit codes: `0` cleared (or nothing inspected, when allowed), `1` blocked, `2` c
 
 ## Input and output
 
-With `--changed-since`, Customs inspects committed files in the current HEAD and takes policy from the exact base commit. Use the full scan for uncommitted local edits. Deleting or renaming a control file still produces a CUS-G1 review note. A deletion-only change retains the NOTHING INSPECTED result.
+With `--changed-since`, Customs inspects committed files in the current HEAD and takes policy from the exact base commit. Positional paths, `--config` and `--fail-on` apply to working-tree scans. Use a working-tree scan for uncommitted edits or a local policy override. Deleting or renaming a control file still produces a CUS-G1 review note. A deletion-only change retains the NOTHING INSPECTED result.
 
-Reports count only files that were successfully scanned. A selected file that cannot be read as regular UTF-8 text appears in `uninspected_files` in JSON and as CUS-X1 in all reports. Incomplete inspection exits with NOT ASSESSED unless a finding already blocks it. The empty-scan option applies only when nothing was selected. The scanner reads files and Git objects locally, without model calls. GitHub Actions also publishes the summary and annotates findings on the changed lines.
+Reports count only files that were successfully scanned. A selected file that cannot be read as regular UTF-8 text appears in `uninspected_files` in JSON and as CUS-X1 in all reports. When a current file is readable but its existing base text is unavailable, Customs records the affected path in `base_comparisons_unavailable` and adds a warning. Incomplete inspection exits with NOT ASSESSED unless a finding already blocks it. The empty-scan option applies only when nothing was selected. The scanner reads files and Git objects locally, without model calls. GitHub Actions also publishes the summary and annotates findings on the changed lines.
 
 ## Try the demo
 
@@ -86,16 +86,16 @@ permissions:
   contents: read
 jobs:
   customs:
-    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@a4269c94c3a34d00394d4cb9cabaa25bdf03942a
     with:
-      customs-ref: 180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+      customs-ref: 5c1dfc04e21d4c5f53bdd9507be3120f342cc9dc
       # allow-empty: true   # off by default; from v1.2.0, see "Repositories whose code holds no prompts"
 ```
 
 The checker is fetched from a Customs release, not from the pull request, so a contribution cannot weaken the check that inspects it.
 
-- **Pin both lines to the same reviewed release commit.** The reusable workflow defaults to the v1.2.0 commit and accepts a full commit SHA for explicit overrides. Update both pins together when adopting a newer release.
-- **The workflow runs on `pull_request` only.** Customs compares the contribution with the pull request's base branch, and other events have no base branch.
+- **Pin the workflow and scanner by commit.** The `uses` pin selects the reusable workflow. Its default scanner is the commit shown in `customs-ref`. An explicit scanner override must be a reviewed full commit SHA.
+- **Run on `pull_request`.** The reusable workflow checks the GitHub pull-request merge ref and the exact revisions of the merge commit, base and scanner.
 - **Check what Customs inspects.** By default it inspects files that agents read as instructions: Markdown, `.prompt` files, `.cursorrules`, MCP settings, `*agent*.yaml` and similar. If your repository keeps its instructions elsewhere, add a `customs.toml` with your own patterns in `extra_include` (or `include` to replace the defaults).
 - **Start with Customs reporting only, not as a required check.** A pull request that changes only files Customs does not inspect is reported as NOT ASSESSED, and the check fails. Make it required (see [Protecting the guard](#protecting-the-guard)) once your include patterns cover your repository.
 
@@ -107,9 +107,9 @@ Some repositories keep their prompts, skills and agent settings in files Customs
 jobs:
   customs:
     name: Customs (manifests and docs)
-    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@a4269c94c3a34d00394d4cb9cabaa25bdf03942a
     with:
-      customs-ref: 180829c8c6a98e4c4ebfe162d78de85dde6c8022 # v1.2.0
+      customs-ref: 5c1dfc04e21d4c5f53bdd9507be3120f342cc9dc
       allow-empty: true
 ```
 
