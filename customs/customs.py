@@ -585,7 +585,7 @@ def prompt_sections(text: str) -> list[str]:
     return [" ".join(s.split()) for s in out if s.strip()]
 
 
-def prompt_changes(root: Path, files: dict[str, str], base_ref: str | None) -> list[Finding]:
+def prompt_changes(root: Path, files: dict[str, str], base_ref: str | None) -> tuple[list[Finding], list[str]]:
     """CUS-G2: name the instruction sections a contribution adds, removes or rewords.
 
     Informational, never blocking. A change in wording can remove a soft control (a
@@ -593,13 +593,15 @@ def prompt_changes(root: Path, files: dict[str, str], base_ref: str | None) -> l
     prompt attribution, which measures what each section carries.
     """
     if not base_ref:
-        return []
+        return [], []
     findings = []
+    unavailable = []
     for rel, after in files.items():
         try:
             before = read_git_file(root, base_ref, rel)
-        except (RuntimeError, UnicodeDecodeError):
-            continue  # there is no readable earlier text to compare
+        except (OSError, RuntimeError, UnicodeDecodeError):
+            unavailable.append(rel)
+            continue
         if before is None:
             continue
         old, new = prompt_sections(before), prompt_sections(after)
@@ -616,7 +618,7 @@ def prompt_changes(root: Path, files: dict[str, str], base_ref: str | None) -> l
             "(SAAF-Project/SAAF-Project, tools/scripts/prompt_attribution) to see which sections "
             "carry the agent's audit criteria.",
         ))
-    return findings
+    return findings, unavailable
 
 
 # Reporting
@@ -731,8 +733,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=".", help="repository root (default: current folder)")
     parser.add_argument("--changed-since", metavar="REF",
                         help="only scan files changed since this branch or commit, for example origin/main")
-    parser.add_argument("--config", help="use this settings file instead of customs.toml")
-    parser.add_argument("--fail-on", choices=R.SEVERITIES, help="lowest severity that blocks (default: High)")
+    parser.add_argument("--config", help="use this settings file for a working-tree scan")
+    parser.add_argument("--fail-on", choices=R.SEVERITIES,
+                        help="override the blocking threshold for a working-tree scan (default: High)")
     parser.add_argument("--json", metavar="FILE", help="also write results as JSON")
     parser.add_argument("--markdown", metavar="FILE", help="also write a Markdown summary")
     parser.add_argument("--allow-empty", action="store_true",
@@ -740,6 +743,11 @@ def main(argv: list[str] | None = None) -> int:
                              "(default: report NOT ASSESSED, exit 2)")
     parser.add_argument("--version", action="version", version=f"Customs {VERSION}")
     args = parser.parse_args(argv)
+    if args.changed_since:
+        if args.config is not None or args.fail_on is not None:
+            parser.error("--changed-since uses policy from the exact base and cannot be combined with --config or --fail-on")
+        if args.targets:
+            parser.error("--changed-since inspects the committed changes and cannot be combined with positional paths")
 
     warnings: list[str] = []
     try:
@@ -796,7 +804,9 @@ def main(argv: list[str] | None = None) -> int:
             f"The file could not be inspected: {reason}",
         ))
     findings += control_changes(changed)
-    findings += prompt_changes(root, scanned, base_ref)
+    comparison_findings, unavailable_comparisons = prompt_changes(root, scanned, base_ref)
+    findings += comparison_findings
+    warnings.extend(f"Base comparison unavailable for {display_path(rel)}." for rel in unavailable_comparisons)
     apply_exceptions(findings, exceptions)
     findings.sort(key=lambda f: (f.file, f.line, -rank(f.severity), f.rule))
 
@@ -805,7 +815,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if blocking:
         result = "blocked"
-    elif not_assessed or uninspected:
+    elif not_assessed or uninspected or unavailable_comparisons:
         result = "not_assessed"
     elif not scanned:
         result = "nothing_inspected"
@@ -830,6 +840,7 @@ def main(argv: list[str] | None = None) -> int:
             "fail_on": config["fail_on"],
             "files_scanned": list(scanned),
             "uninspected_files": uninspected,
+            "base_comparisons_unavailable": unavailable_comparisons,
             "findings": [{k: v for k, v in asdict(f).items() if k != "raw"} for f in findings],
             "warnings": warnings,
         }, indent=2, ensure_ascii=False), encoding="utf-8", errors="backslashreplace")

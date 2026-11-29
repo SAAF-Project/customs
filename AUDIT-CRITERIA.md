@@ -101,9 +101,9 @@ Each criterion runs with `python3 -I scripts/run_criterion.py <test name>`: exit
 | CO-1.5 | `python3 -I scripts/run_criterion.py test_clean_skill_is_cleared_with_no_findings` | ☑ | `test_clean_skill_is_cleared_with_no_findings` |
 | CO-1.6 | `python3 -I scripts/run_criterion.py test_guardrail_wording_is_not_flagged` | ☑ | `test_guardrail_wording_is_not_flagged` |
 | CO-1.7 | `llm_checks.yaml` | ☑ | Judged pass on synthetic runs, 17 November 2026, by a judge that is not independent; see `evals/llm-check-results-2026-11-17.md` |
-| CO-1.8 | `python3 -I scripts/run_criterion.py test_reworded_step_is_reported_and_does_not_block test_removed_step_is_reported_and_does_not_block` | ☑ | `test_reworded_step_is_reported_and_does_not_block`, `test_removed_step_is_reported_and_does_not_block` |
+| CO-1.8 | `python3 -I scripts/run_criterion.py test_reworded_step_is_reported_and_does_not_block test_removed_step_is_reported_and_does_not_block test_unavailable_base_comparison_is_reported_separately` | ☑ | Covers rewording, step removal and unavailable base text. |
 | CO-2.1 | `python3 -I scripts/run_criterion.py test_contribution_cannot_approve_its_own_exception` | ☑ | `test_contribution_cannot_approve_its_own_exception` |
-| CO-2.2 | `python3 -I scripts/run_criterion.py test_contribution_cannot_loosen_settings_for_itself` | ☑ | `test_contribution_cannot_loosen_settings_for_itself` |
+| CO-2.2 | `python3 -I scripts/run_criterion.py test_contribution_cannot_loosen_settings_for_itself test_changed_scan_rejects_local_overrides_and_named_paths` | ☑ | Confirms exact-base policy and rejects incompatible scan modes. |
 | CO-2.3 | `python3 -I scripts/run_criterion.py test_workflow_change_is_reported test_deleted_control_is_still_reported` | ☑ | `test_workflow_change_is_reported`, `test_deleted_control_is_still_reported` |
 | CO-2.4 | `python3 -I scripts/run_criterion.py test_mandate_change_is_reported` | ☑ | `test_mandate_change_is_reported` (gap found by the team's proof run on 17 November 2026: agent.yaml was missing from the control files) |
 | CO-3.1 | `python3 -I scripts/run_criterion.py test_empty_folder_is_not_assessed` | ☑ | `test_empty_folder_is_not_assessed` |

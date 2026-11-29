@@ -370,6 +370,21 @@ class AuditCriteria(unittest.TestCase):
             self.assertEqual(["notes.md"], report["files_scanned"])
             self.assertIn("approver", report["warnings"][0])
 
+    def test_changed_scan_rejects_local_overrides_and_named_paths(self):  # CO-2.2, CO-3.4
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_repo(tmp)
+            for args, diagnostic in (
+                (["--config", str(root / "customs.toml")], "uses policy from the exact base"),
+                (["--fail-on", "Critical"], "uses policy from the exact base"),
+                (["missing.md"], "cannot be combined with positional paths"),
+            ):
+                with self.subTest(args=args):
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as failure:
+                        customs.main(["--root", str(root), "--changed-since", "main", *args])
+                    self.assertEqual(2, failure.exception.code)
+                    self.assertIn(diagnostic, stderr.getvalue())
+
     def test_opted_in_pull_request_says_nothing_inspected_and_reports_controls(self):  # CO-3.8, N-1
         with tempfile.TemporaryDirectory() as tmp:
             root = base_repo(tmp)
@@ -545,7 +560,38 @@ class PromptChanges(unittest.TestCase):
         self.assertNotIn("CUS-G2", {f["rule"] for f in report["findings"]})
 
     def test_full_scan_without_a_base_reports_nothing(self):
-        self.assertEqual(customs.prompt_changes(Path("."), ["SKILL.md"], None), [])
+        self.assertEqual(customs.prompt_changes(Path("."), {"SKILL.md": ""}, None), ([], []))
+
+    def test_unavailable_base_comparison_is_reported_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q", "-b", "main")
+            (root / "customs.toml").write_text('fail_on = "Medium"\n', encoding="utf-8")
+            (root / "converted.md").write_bytes(b"Legacy text: \xe9\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "base")
+            git(root, "switch", "-qc", "contribution")
+            (root / "converted.md").write_text("Legacy text: café.\n", encoding="utf-8")
+            (root / "new.md").write_text("Record the review date.\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "convert text and add new file")
+
+            args = ("--root", str(root), "--changed-since", "main", "--allow-empty")
+            code, report = run(*args)
+            self.assertEqual((2, "not_assessed"), (code, report["result"]))
+            self.assertEqual(["converted.md", "new.md"], report["files_scanned"])
+            self.assertEqual([], report["uninspected_files"])
+            self.assertEqual(["converted.md"], report["base_comparisons_unavailable"])
+            self.assertIn("converted.md", report["warnings"][0])
+
+            (root / "customs.toml").write_text('fail_on = "Critical"\n', encoding="utf-8")
+            git(root, "add", "customs.toml")
+            git(root, "commit", "-qm", "propose a policy revision")
+            code, report = run(*args)
+            self.assertEqual((1, "blocked"), (code, report["result"]))
+            self.assertEqual("Medium", report["fail_on"])
+            self.assertIn("CUS-G1", {finding["rule"] for finding in report["findings"]})
+            self.assertEqual(["converted.md"], report["base_comparisons_unavailable"])
 
 
 if __name__ == "__main__":
