@@ -61,7 +61,7 @@ Exit codes: `0` cleared (or nothing inspected, when allowed), `1` blocked, `2` c
 
 ## Input and output
 
-With `--changed-since`, Customs inspects committed files in the current HEAD and takes policy from the exact base commit. Positional paths, `--config` and `--fail-on` apply to working-tree scans. Use a working-tree scan for uncommitted edits or a local policy override. Deleting or renaming a control file still produces a CUS-G1 review note. A deletion-only change retains the NOTHING INSPECTED result.
+With `--changed-since`, Customs inspects committed files in the current HEAD and takes policy from the exact base commit. An empty base argument is an error. Positional paths, `--config` and `--fail-on` apply to working-tree scans. Use a working-tree scan for uncommitted edits or a local policy override. Deleting or renaming a control file still produces a CUS-G1 review note. A deletion-only change retains the NOTHING INSPECTED result.
 
 Reports count only files that were successfully scanned. A selected file that cannot be read as regular UTF-8 text appears in `uninspected_files` in JSON and as CUS-X1 in all reports. When a current file is readable but its existing base text is unavailable, Customs records the affected path in `base_comparisons_unavailable` and adds a warning. Incomplete inspection exits with NOT ASSESSED unless a finding already blocks it. The empty-scan option applies only when nothing was selected. The scanner reads files and Git objects locally, without model calls. GitHub Actions also publishes the summary and annotates findings on the changed lines.
 
@@ -86,9 +86,9 @@ permissions:
   contents: read
 jobs:
   customs:
-    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@a4269c94c3a34d00394d4cb9cabaa25bdf03942a
+    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@46b574086be50e24f84baeaf945a5f4ffeca6531
     with:
-      customs-ref: 5c1dfc04e21d4c5f53bdd9507be3120f342cc9dc
+      customs-ref: 4c96ee5a553269eb367216adba13c27b5b7dda3d
       # allow-empty: true   # off by default; from v1.2.0, see "Repositories whose code holds no prompts"
 ```
 
@@ -107,9 +107,9 @@ Some repositories keep their prompts, skills and agent settings in files Customs
 jobs:
   customs:
     name: Customs (manifests and docs)
-    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@a4269c94c3a34d00394d4cb9cabaa25bdf03942a
+    uses: SAAF-Project/customs/.github/workflows/customs-reusable.yml@46b574086be50e24f84baeaf945a5f4ffeca6531
     with:
-      customs-ref: 5c1dfc04e21d4c5f53bdd9507be3120f342cc9dc
+      customs-ref: 4c96ee5a553269eb367216adba13c27b5b7dda3d
       allow-empty: true
 ```
 
