@@ -12,7 +12,7 @@ on:
       customs-ref:
         description: Full commit SHA of the reviewed Customs release
         type: string
-        default: 5c1dfc04e21d4c5f53bdd9507be3120f342cc9dc
+        default: 4c96ee5a553269eb367216adba13c27b5b7dda3d
       allow-empty:
         description: >-
           Pass --allow-empty, so a pull request that changes no file Customs
