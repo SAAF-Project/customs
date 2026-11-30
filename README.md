@@ -75,6 +75,8 @@ The demo builds a throwaway repository with a clean vendor review skill, then ad
 
 ## Add Customs to a SAAF repository
 
+Short version for owners: see [docs/ADOPTING.md](docs/ADOPTING.md).
+
 ### Option A: reusable workflow (recommended)
 
 Create `.github/workflows/customs.yml` in your repository:
