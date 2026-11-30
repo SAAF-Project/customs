@@ -1,8 +1,8 @@
 # Add Customs to your agent repository
 
-Customs checks every pull request to your repository for content that could steer an agent against the person using it: hidden instructions, commands that send data out, settings that remove approval prompts, and changes to the controls themselves. It uses no AI model, makes no network calls, and is free to use (MIT licence).
+Customs checks pull requests for content that could steer an agent against the person using it: hidden instructions, commands that send data out, settings that remove approval prompts, and changes to the controls themselves. The scanner uses local rules and is licensed under MIT. The GitHub job fetches the pinned code and the contribution before scanning.
 
-This guide takes about ten minutes. You start with Customs **reporting only**: it comments on pull requests, and nothing is blocked until you decide to make it a required check.
+This guide takes about ten minutes. Start with an optional **report-only** rollout. Customs publishes a GitHub check and, where applicable, source annotations. A check can be red during the rollout. GitHub enforces the repository's existing merge rules and required checks.
 
 ## Step 1: add one file
 
@@ -20,26 +20,26 @@ jobs:
       customs-ref: 4c96ee5a553269eb367216adba13c27b5b7dda3d
 ```
 
-Keep both pins as full commit hashes. Do not change them to a tag or `main`: the pin is what stops a contribution from weakening the check that inspects it.
+Keep both pins as full commit hashes so the workflow and scanner use reviewed revisions. Customs loads its settings and exceptions from the pull request's base revision. Keep changes to the caller workflow under repository review.
 
-Open this as an ordinary pull request. It is the only change you need.
+Open this as an ordinary pull request. If your repository already has a Customs job, compare its coverage and pins before adding another.
 
 ## Step 2: read the result
 
-Customs runs on every pull request and shows one of four results:
+When the workflow runs on a pull request, a completed scan reports one of these results:
 
 | Result | Meaning |
 |---|---|
 | CLEARED | It inspected the files and found nothing that blocks. |
-| BLOCKED | It found something rated High and explains what and where, in plain English. |
+| BLOCKED | A finding reached the blocking threshold, which defaults to High. The check explains what and where. |
 | NOT ASSESSED | It could not inspect what it should have. This is never shown as a pass. |
-| NOTHING INSPECTED | The pull request changed no file Customs inspects (only appears when `allow-empty` is on). It is not evidence that anything is safe. |
+| NOTHING INSPECTED | The contribution had no added or modified content to inspect, or `allow-empty` allowed a scan with no selected files. The check can succeed with zero coverage. |
 
-Findings below High are listed for the reviewer and do not block. Findings are also annotated on the changed lines in the pull request.
+Findings below the blocking threshold remain visible for review. Check failures before the scan starts may have a workflow error instead of a scan result.
 
 ## If your code holds no prompts
 
-By default, a pull request that changes only code Customs does not inspect shows NOT ASSESSED and a red check. If your repository keeps its prompts, skills and agent settings in Markdown, `.prompt` files or manifests, and its code holds no prompts at all, add this to the `with:` block:
+By default, a pull request that adds or modifies only out-of-scope code reports NOT ASSESSED and shows a red check. If your repository keeps its prompts, skills and agent settings in files matched by its scan patterns, such as Markdown, `.prompt` files or `agent.yaml`, and its code holds no prompts, add this to the `with:` block:
 
 ```yaml
       allow-empty: true
@@ -49,19 +49,21 @@ Name the check for what it covers, for example "Customs (manifests and docs)", s
 
 ## If your repository has an agent.yaml
 
-Customs reports any change to `agent.yaml` (your mandate for the Living Map) to the code owner, so a mandate cannot change without a person seeing it. This is a review note, not a block.
+Customs adds a review note for changes to `agent.yaml`, which can contain your Living Map mandate. The note appears in check output. GitHub's code-owner review settings determine whether a maintainer must approve the change.
 
 ## When a finding is legitimate
 
-Do not lower the threshold. Record the exception in `.customs-allowlist.toml` with a justification, an approver and an expiry date. Customs keeps the finding in the report with that justification, and stops applying the exception once it expires.
+Keep the blocking threshold. Submit the exception for review in `.customs-allowlist.toml` with a justification, an approver and an expiry date. Customs reads exceptions from the base revision. The report keeps the finding and justification visible, and expired exceptions no longer apply.
 
 ## Run it on your own machine
 
-Needs Python 3.11 or later. Nothing to install. Copy the `customs/` folder from the Customs repository, then:
+Use Python 3.11 or later and the same pinned scanner revision as CI. From your repository, point to the scanner in its separate checkout and use the pull request's actual base commit:
 
 ```
-python3 customs/customs.py --changed-since main
+python3 -I /path/to/customs-checkout/customs/customs.py --changed-since BASE_SHA
 ```
+
+This selects files from the merge base to committed `HEAD`. GitHub checks the pull request's merge commit. Use that same commit to reproduce the CI scan locally. To inspect uncommitted files, run a working-tree scan without `--changed-since`.
 
 ## Later: making it required
 
