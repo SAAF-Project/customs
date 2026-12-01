@@ -63,7 +63,7 @@ Use Python 3.11 or later and the same pinned scanner revision as CI. From your r
 python3 -I /path/to/customs-checkout/customs/customs.py --changed-since BASE_SHA
 ```
 
-This selects files from the merge base to committed `HEAD`. GitHub checks the pull request's merge commit. Use that same commit to reproduce the CI scan locally. To inspect uncommitted files, run a working-tree scan without `--changed-since`.
+This selects files from the merge base to committed `HEAD`. GitHub checks the pull request's merge commit. Use that same commit to reproduce the CI scan locally. Add `--allow-empty` only if the caller sets `allow-empty: true`, so the local scan uses the same policy for an empty selection. To inspect uncommitted files, run a working-tree scan without `--changed-since`.
 
 ## Later: making it required
 
