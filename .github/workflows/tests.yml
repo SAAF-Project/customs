@@ -2,6 +2,8 @@ name: Customs tests
 
 on:
   push:
+    branches: [main, 'release-*']
+    tags: ['**']
   pull_request:
 
 permissions:
