@@ -1,6 +1,6 @@
 # Add Customs to your agent repository
 
-Customs checks pull requests for content that could steer an agent against the person using it: hidden instructions, commands that send data out, settings that remove approval prompts, and changes to the controls themselves. The scanner uses local rules and is licensed under MIT. The GitHub job fetches the pinned code and the contribution before scanning.
+Customs checks pull requests for content that could steer an agent against the person using it: hidden instructions, commands that send data out, and settings that remove approval prompts. It also flags changes to review controls for a Code Owner. The scanner uses local rules and is licensed under MIT. The GitHub job fetches the pinned code and the contribution before scanning.
 
 This guide takes about ten minutes. Start with an optional **report-only** rollout. Customs publishes a GitHub check and, where applicable, source annotations. A check can be red during the rollout. GitHub enforces the repository's existing merge rules and required checks.
 
@@ -36,6 +36,12 @@ When the workflow runs on a pull request, a completed scan reports one of these 
 | NOTHING INSPECTED | The contribution had no added or modified content to inspect, or `allow-empty` allowed a scan with no selected files. The check can succeed with zero coverage. |
 
 Findings below the blocking threshold remain visible for review. Check failures before the scan starts may have a workflow error instead of a scan result.
+
+### Changes to workflows and other review controls
+
+Customs adds a review annotation when a pull request changes its own code, settings or exceptions, or a GitHub Actions workflow. The repository's GitHub rules determine whether Code Owner approval is required.
+
+A pull request that adds or modifies only a workflow can report **NOT ASSESSED** with the default settings when the scan selects zero files. The check output reports the inspected file count separately from the review annotation.
 
 ## If your code holds no prompts
 
