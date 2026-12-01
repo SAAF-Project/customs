@@ -24,6 +24,8 @@ Keep both pins as full commit hashes so the workflow and scanner use reviewed re
 
 Open this as an ordinary pull request. If your repository already has a Customs job, compare its coverage and pins before adding another.
 
+This first pull request changes only a workflow file, which Customs does not inspect. Expect a red check with the result NOT ASSESSED and a review note (CUS-G1) about the workflow change. That is the expected result, and it does not stop the merge unless Customs is already a required check.
+
 ## Step 2: read the result
 
 When the workflow runs on a pull request, a completed scan reports one of these results:
