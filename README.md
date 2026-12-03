@@ -227,7 +227,9 @@ The **Customs tests** workflow publishes `customs-test-evidence-python-3.12`
 with `test-results.xml` and `provenance.json`. The pull request run tests the
 PR head. A push run tests the pushed commit. Compare `revision` in the
 receipt with that commit and `workflow_run` with the Actions run ID. The
-receipt's `sha256` records the checksum of the XML.
+receipt's `sha256` records the checksum of the XML. New test artifacts are retained
+for 90 days under the current repository policy. Earlier artifacts keep their
+original expiry date.
 
 The separate **Criteria** workflow publishes the audit criteria table in
 its job summary. For example, CO-1.5 maps to

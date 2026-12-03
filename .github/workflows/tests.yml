@@ -31,9 +31,10 @@ jobs:
           printf 'Tested Customs revision %s\n' "$TARGET_SHA"
       # Keep fixture-generated tables out of the test job summary.
       - name: Run and archive offline tests
-        uses: SAAF-Project/data-not-instructions/.github/actions/unittest-evidence@8525f05d7ca456199689e45b28a31f9bee692788
+        uses: SAAF-Project/data-not-instructions/.github/actions/unittest-evidence@e9bd684e10e6e2209cdb7581c3b4063c65fb2f03
         with:
           python-version: "3.12"
           artifact-prefix: customs-test-evidence
           checkout-revision: ${{ env.TARGET_SHA }}
           suppress-step-summary: "true"
+          artifact-retention-days: "90"
