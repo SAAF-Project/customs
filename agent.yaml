@@ -4,7 +4,9 @@ name: Customs
 repo: SAAF-Project/customs
 island: governance
 # The owners adjust this as the agent moves through the maturity stages.
-maturity: building   # building | ready | tested | improving
+maturity: ready # building | ready | tested | improving
+# true: the owners have confirmed the island and maturity above.
+confirmed: true
 category: "AI Governance"
 language: Python
 depends_on: []
