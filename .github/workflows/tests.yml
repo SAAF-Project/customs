@@ -22,12 +22,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # The tests run Customs; without this their synthetic results land in the job summary.
-      - name: Run tests for the event revision
+      - name: Verify the exact test checkout
         run: |
           if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse HEAD)" != "$TARGET_SHA" ]]; then
             echo "Tests checkout does not match the event revision." >&2
             exit 2
           fi
           printf 'Tested Customs revision %s\n' "$TARGET_SHA"
-          env -u GITHUB_STEP_SUMMARY python -m unittest discover -s tests -v
+      # Keep fixture-generated tables out of the test job summary.
+      - name: Run and archive offline tests
+        uses: SAAF-Project/data-not-instructions/.github/actions/unittest-evidence@8525f05d7ca456199689e45b28a31f9bee692788
+        with:
+          python-version: "3.12"
+          artifact-prefix: customs-test-evidence
+          checkout-revision: ${{ env.TARGET_SHA }}
+          suppress-step-summary: "true"

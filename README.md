@@ -221,6 +221,19 @@ demo.sh                   offline demo
 
 Run the tests with `python3 -m unittest discover -s tests -v`. To check one audit criterion, run the test named for it in the status table of `AUDIT-CRITERIA.md`, for example `python3 -I scripts/run_criterion.py test_poisoned_contribution_is_blocked`.
 
+### Reading CI test evidence
+
+The **Customs tests** workflow publishes `customs-test-evidence-python-3.12`
+with `test-results.xml` and `provenance.json`. The pull request run tests the
+PR head. A push run tests the pushed commit. Compare `revision` in the
+receipt with that commit and `workflow_run` with the Actions run ID. The
+receipt's `sha256` records the checksum of the XML.
+
+The separate **Criteria** workflow publishes the audit criteria table in
+its job summary. For example, CO-1.5 maps to
+`test_clean_skill_is_cleared_with_no_findings`. A named result in the archive
+can support that trace. Use the Criteria workflow for the criterion verdict.
+
 To add a rule or phrase, edit `customs/rules.py` and add a test case to `tests/test_customs.py`.
 
 ## Authors
